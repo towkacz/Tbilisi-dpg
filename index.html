@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Тбилисский пёс</title>
+<meta name="claude:search" content="Тбилисский пёс — аркадная игра-лабиринт в жанре «бомбер» с пиксельной псевдо-3D графикой. Игрок управляет уличной собакой на улицах старого города, оставляет какашки, которые через пару секунд разносят ящики и прогоняют котов, голубей и дворников. Pixel art maze arcade game, bomber-style, dog, canvas, keyboard and touch controls.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #1b1626; color: #f6e9c8; overflow: hidden;
+    font-family: 'Press Start 2P', monospace; -webkit-user-select: none; user-select: none; touch-action: none; }
+  #wrap { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 6px; }
+  #hud { display: flex; justify-content: space-between; gap: 8px; font-size: 9px; line-height: 1.6; flex-wrap: wrap; }
+  #hud b { color: #ffd23f; font-weight: normal; }
+  #stage { position: relative; line-height: 0; }
+  canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+  #game { border: 3px solid #3a2e4d; border-radius: 4px; background: #000; }
+  #overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; background: rgba(20, 14, 32, .86); text-align: center; line-height: 1.7; padding: 10px; }
+  #overlay.hidden { display: none; }
+  #overlay h1 { margin: 0; font-size: clamp(14px, 4vw, 26px); color: #ffd23f; text-shadow: 3px 3px 0 #a3342b; font-weight: normal; }
+  #overlay p { margin: 0; font-size: clamp(7px, 1.6vw, 10px); max-width: 46em; }
+  #overlay .dim { color: #b9a9c9; }
+  #sky { width: min(100%, 600px); border: 2px solid #3a2e4d; }
+  button { font-family: inherit; color: #1b1626; background: #ffd23f; border: 0; border-bottom: 4px solid #b8860b;
+    padding: 10px 16px; font-size: 11px; cursor: pointer; border-radius: 3px; }
+  button:active { transform: translateY(2px); border-bottom-width: 2px; }
+  #touch { display: none; width: 100%; max-width: 520px; justify-content: space-between; align-items: center; padding: 0 8px; }
+  #pad { display: grid; grid-template: repeat(3, 44px) / repeat(3, 44px); gap: 2px; }
+  #touch button { padding: 0; font-size: 14px; background: #3a2e4d; color: #f6e9c8; border-bottom-color: #241b33; touch-action: none; }
+  #bPoop { width: 84px; height: 84px; border-radius: 50%; font-size: 30px !important; background: #7a4a21 !important; }
+  @media (pointer: coarse) { #touch { display: flex; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <span>ЖИЗНИ <b id="hLives">3</b></span>
+    <span>ОЧКИ <b id="hScore">0</b></span>
+    <span><b id="hLevel">—</b></span>
+    <span>ВРЕМЯ <b id="hTime">0</b></span>
+    <span>КУЧКИ <b id="hPoops">1</b> СИЛА <b id="hRange">1</b></span>
+  </div>
+  <div id="stage">
+    <canvas id="game" width="300" height="244"></canvas>
+    <div id="overlay">
+      <canvas id="sky" width="300" height="64"></canvas>
+      <h1 id="oTitle">ТБИЛИССКИЙ ПЁС</h1>
+      <p id="oText"></p>
+      <p id="oHint" class="dim"></p>
+      <button id="oBtn">ИГРАТЬ</button>
+    </div>
+  </div>
+  <div id="touch">
+    <div id="pad">
+      <span></span><button data-k="up">▲</button><span></span>
+      <button data-k="left">◀</button><span></span><button data-k="right">▶</button>
+      <span></span><button data-k="down">▼</button><span></span>
+    </div>
+    <button id="bPoop" data-k="poop">💩</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+// ---------- constants ----------
+const COLS = 15, ROWS = 13, TW = 20, TH = 18, H = 9, OY = 10;
+const EMPTY = 0, WALL = 1, HOUSE = 2, CRATE = 3;
+const LEVELS = ['СОЛОЛАКИ', 'АВЛАБАРИ', 'АБАНОТУБАНИ', 'ПР. РУСТАВЕЛИ', 'МАРДЖАНИШВИЛИ', 'ВАКЕ', 'МТАЦМИНДА', 'ДЕЗЕРТИРКА'];
+const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// ---------- sprites ----------
+const PAL = { k:'#2b1b12', b:'#c8894a', d:'#8f5a2b', w:'#f3e2c0', n:'#1a1a1a', y:'#ffd23f', r:'#e0453a',
+  g:'#8e8e9a', p:'#9aa3b5', q:'#6b7386', o:'#f08a24', u:'#3b6ea8', s:'#f0c090', t:'#2e3f66', m:'#7a4a21',
+  h:'#f2d98a', l:'#a66a35', c:'#6b1f2a', C:'#9a3340', G:'#4fa37a', i:'#ff8fa3', x:'#cfc8b8' };
+
+function mk(w, h, fn) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); fn(x); return c; }
+function spr(rows) {
+  const w = Math.max(...rows.map(r => r.length));
+  return mk(w, rows.length, x => rows.forEach((row, j) => { for (let i = 0; i < row.length; i++) { const ch = row[i]; if (ch !== '.' && PAL[ch]) { x.fillStyle = PAL[ch]; x.fillRect(i, j, 1, 1); } } }));
+}
+function flip(c) { return mk(c.width, c.height, x => { x.translate(c.width, 0); x.scale(-1, 1); x.drawImage(c, 0, 0); }); }
+
+const DOG_SIDE = [
+  '................',
+  '..........kk.kk.',
+  '.........kykkdk.',
+  '.kk......kbbbbk.',
+  'kbbk....kbbnbbkk',
+  'kbk.....kbbbbwwn',
+  '.kbk....kbbbwwk.',
+  '..kbkkkkkrrbkkk.',
+  '..kbbbbbbbbbbk..',
+  '..kbbbbbbbbbbk..',
+  '..kbwwwwwwwbbk..',
+  '..kbbkkkkkkbbk..'];
+const DOG_FRONT = [
+  '...kk......kk...',
+  '..kddk....kddk..',
+  '..kdbkkkkkkbyk..',
+  '..kbbbbbbbbbbk..',
+  '..kbnbbbbbbnbk..',
+  '..kbbbwwwwbbbk..',
+  '...kbwwnnwwbk...',
+  '...kbwwrrwwbk...',
+  '....kkrrrrkk....',
+  '...kbbwwwwbbk...',
+  '...kbbwwwwbbk...',
+  '...kbbbwwbbbk...'];
+const DOG_BACK = [
+  '...kk......kk...',
+  '..kddk....kddk..',
+  '..kdbkkkkkkbyk..',
+  '..kbbbbbbbbbbk..',
+  '..kbbbbbbbbbbk..',
+  '..kbbbbbbbbbbk..',
+  '...kbbbbbbbbk...',
+  '....krrrrrrk....',
+  '...kbbbbbbbbk...',
+  '...kbbbkkbbbk...',
+  '...kbbbkwkbbk...',
+  '...kbbbbkbbbk...'];
+const sideA = spr([...DOG_SIDE, '..kbkbk..kbkbk..', '..kk.kk..kk.kk..']);
+const sideB = spr([...DOG_SIDE, '.kbk.kbk.kbk.kbk', '.kk...kk.kk...kk']);
+const LEG_A = ['...kbk.kk.kbk...', '...kk......kk...'], LEG_B = ['..kbk......kbk..', '..kk........kk..'];
+const DOG = {
+  right: [sideA, sideB], left: [flip(sideA), flip(sideB)],
+  down: [spr([...DOG_FRONT, ...LEG_A]), spr([...DOG_FRONT, ...LEG_B])],
+  up: [spr([...DOG_BACK, ...LEG_A]), spr([...DOG_BACK, ...LEG_B])]
+};
+const CAT = spr([
+  '..k.......k.....',
+  '.kgk.....kgk....',
+  '.kggkkkkkggk....',
+  '.kgggggggggk....',
+  '.kgygggggygk..k.',
+  '.kgggggigggk.kgk',
+  '..kggwwwggk..kgk',
+  '..kgggggggkkkgk.',
+  '..kggggggggggk..',
+  '..kggggggggkk...',
+  '..kgk.kgk.kgk...',
+  '..kk..kk..kk....']);
+const PIGEON = spr([
+  '......kkkk......',
+  '.....kppppk.....',
+  '.....kpnppkoo...',
+  '.....kppppk.....',
+  '....kGGGGGk.....',
+  '..kkpppppppk....',
+  '.kpppqqqppppk...',
+  'kppqqqqqqpppk...',
+  '.kkpqqqqppppk...',
+  '...kkpppppkk....',
+  '......o..o......',
+  '.....oo.oo......']);
+const JANITOR = spr([
+  '.....kkkkkk.....',
+  '....kuuuuuuk....',
+  '...kuuuuuuuuk...',
+  '....kssssssk....',
+  '....ksnssnsk....',
+  '....kssssssk..m.',
+  '...kkkssssk...m.',
+  '..koooyyyyook.m.',
+  '..koooooooooksm.',
+  '..ksoyyyyyyoksm.',
+  '..ksooooooook.m.',
+  '...kooooooook.m.',
+  '...kttttttttk.m.',
+  '...ktttkktttk.m.',
+  '...kttk..kttkhhh',
+  '...kkkk..kkkkhhh']);
+const ENEMY = {
+  cat: { r: CAT, l: flip(CAT), speed: 1.4, score: 100 },
+  pigeon: { r: PIGEON, l: flip(PIGEON), speed: 2.3, score: 200 },
+  janitor: { r: JANITOR, l: flip(JANITOR), speed: 1.8, score: 400 }
+};
+const POOP = spr([
+  '.....kk.....',
+  '....kmmk....',
+  '...kmlmmk...',
+  '...kmmmmk...',
+  '..kmmlmmmk..',
+  '.kmlmmmmmmk.',
+  '.kmmmmmmmmk.',
+  'kmmlmmmmmmmk',
+  'kmmmmmmmmmmk',
+  '.kkkkkkkkkk.']);
+const ITEM = {
+  P: spr([ // хинкали: +1 кучка
+    '.....kk.....',
+    '....kwwk....',
+    '....kwwk....',
+    '...kwwwwk...',
+    '..kwxwwxwk..',
+    '.kwwxwwxwwk.',
+    'kwwxwwwwxwwk',
+    'kwwxwwwwxwwk',
+    'kwwwwwwwwwwk',
+    '.kwwwwwwwwk.',
+    '..kkkkkkkk..']),
+  R: spr([ // чурчхела: +дальность
+    '.....x......',
+    '.....x......',
+    '....kck.....',
+    '...kcCck....',
+    '...kcCck....',
+    '....kcck....',
+    '...kcCck....',
+    '...kcCck....',
+    '....kcck....',
+    '...kcCck....',
+    '....kck.....',
+    '.....k......']),
+  S: spr([ // хачапури: скорость
+    '....kkkkkk....',
+    '..kkllllllkk..',
+    '.kllhhhhhhllk.',
+    'kllhhhyyhhhllk',
+    'klhhhyyyyhhhlk',
+    'kllhhhyyhhhllk',
+    '.kllhhhhhhllk.',
+    '..kkllllllkk..',
+    '....kkkkkk....'])
+};
+
+// ---------- tiles ----------
+function hash(a, b, c) { let h = (a * 73856093) ^ (b * 19349663) ^ ((c || 0) * 83492791); h = (h ^ (h >>> 13)) * 1274126177; return (h ^ (h >>> 16)) >>> 0; }
+function pcircle(x, cx, cy, r, col) { x.fillStyle = col; for (let dy = -r; dy <= r; dy++) { const w = Math.floor(Math.sqrt(r * r - dy * dy)); x.fillRect(cx - w, cy + dy, 2 * w + 1, 1); } }
+
+const GROUND = [0, 1, 2, 3].map(v => mk(TW, TH, x => {
+  x.fillStyle = '#5f5a54'; x.fillRect(0, 0, TW, TH);
+  const cols = ['#8d877c', '#857f75', '#979184', '#7c766d'];
+  for (let j = 0; j < 3; j++) {
+    const off = (j % 2) * 3 - 1;
+    for (let i = -1; i < 5; i++) {
+      x.fillStyle = cols[hash(i, j, v) % 4];
+      x.fillRect(off + i * 5, j * 6, 4, 5);
+      x.fillStyle = 'rgba(255,255,255,.12)'; x.fillRect(off + i * 5, j * 6, 4, 1);
+    }
+  }
+  if (v === 2) { x.fillStyle = '#d98a2b'; x.fillRect(12, 9, 2, 1); x.fillRect(13, 10, 1, 1); }
+  if (v === 3) { x.fillStyle = '#6fae4a'; x.fillRect(4, 5, 1, 1); x.fillRect(5, 11, 1, 1); }
+}));
+
+const WALLC = ['#e8c9a0', '#d9a7a0', '#a8c7c0', '#e3d6b5', '#c9b1d6', '#e6b98a'];
+const BALC = ['#2fa39a', '#3b6ea8', '#7a4a21', '#f3e2c0', '#2f7d4f', '#a3342b'];
+const HOUSES = [0, 1, 2, 3, 4, 5].map(v => mk(TW, TH + H, x => {
+  const tin = v === 4;
+  const base = tin ? '#7d8a8f' : '#b5533c', dark = tin ? '#5d696e' : '#8f3d2b', lite = tin ? '#9fadb2' : '#d0694d';
+  x.fillStyle = base; x.fillRect(0, 0, TW, TH);
+  x.fillStyle = dark;
+  for (let j = 0; j < 6; j++) { x.fillRect(0, j * 3 + 2, TW, 1); for (let i = 0; i < 5; i++) x.fillRect(i * 4 + (j % 2) * 2, j * 3, 1, 2); }
+  x.fillStyle = lite; x.fillRect(0, 0, TW, 1); x.fillRect(0, 0, 1, TH);
+  x.fillStyle = dark; x.fillRect(TW - 1, 0, 1, TH);
+  if (v % 3 === 0) { x.fillStyle = '#6b6058'; x.fillRect(13, 4, 4, 5); x.fillStyle = '#2b1b12'; x.fillRect(14, 5, 2, 2); } // труба
+  // фасад
+  const y0 = TH;
+  x.fillStyle = WALLC[v]; x.fillRect(0, y0, TW, H);
+  x.fillStyle = '#4a2c1c'; x.fillRect(0, y0, TW, 1);
+  x.fillStyle = 'rgba(0,0,0,.18)'; x.fillRect(0, y0 + 1, TW, 1); x.fillRect(TW - 1, y0, 1, H);
+  for (const wx of [3, 12]) {
+    x.fillStyle = '#f6efe0'; x.fillRect(wx - 1, y0 + 1, 6, 5);
+    x.fillStyle = '#2d3f5a'; x.fillRect(wx, y0 + 2, 4, 4);
+    x.fillStyle = '#ffd98a'; if ((v + wx) % 2) x.fillRect(wx, y0 + 2, 4, 4);
+    x.fillStyle = '#f6efe0'; x.fillRect(wx + 2, y0 + 2, 1, 4) ;
+  }
+  // резной балкон
+  x.fillStyle = BALC[v]; x.fillRect(0, y0 + 5, TW, 1);
+  for (let i = 0; i < TW; i += 2) x.fillRect(i, y0 + 6, 1, 2);
+  x.fillStyle = '#2b1b12'; x.fillRect(0, y0 + 8, TW, 1);
+}));
+
+const BORDER = [0, 1].map(v => mk(TW, TH + H, x => {
+  x.fillStyle = '#9c907c'; x.fillRect(0, 0, TW, TH);
+  x.fillStyle = '#7d7363';
+  for (let j = 0; j < 3; j++) { x.fillRect(0, j * 6 + 5, TW, 1); for (let i = 0; i < 3; i++) x.fillRect(i * 8 + (j % 2) * 4 + v * 2, j * 6, 1, 5); }
+  x.fillStyle = '#b8ad98'; x.fillRect(0, 0, TW, 1);
+  x.fillStyle = '#857a68'; x.fillRect(0, TH, TW, H);
+  x.fillStyle = '#62594b'; x.fillRect(0, TH, TW, 1); x.fillRect(0, TH + 4, TW, 1); x.fillRect(0, TH + 8, TW, 1);
+  for (let i = 0; i < 3; i++) { x.fillRect(i * 8 + 3, TH + 1, 1, 3); x.fillRect(i * 8 + 7, TH + 5, 1, 3); }
+  if (v) { x.fillStyle = '#5f9a45'; x.fillRect(2, TH + 1, 2, 2); x.fillRect(3, TH + 3, 1, 2); x.fillRect(15, 2, 2, 1); }
+}));
+
+const CRATES = [0, 1, 2].map(v => mk(TW, 24, x => {
+  if (v === 0) { // ящик с виноградом
+    x.fillStyle = '#5c3d1e'; x.fillRect(2, 2, 16, 21);
+    x.fillStyle = '#c99a5b'; x.fillRect(3, 3, 14, 12);
+    x.fillStyle = '#a67a40'; x.fillRect(3, 6, 14, 1); x.fillRect(3, 10, 14, 1); x.fillRect(3, 16, 14, 6);
+    x.fillStyle = '#5c3d1e'; x.fillRect(7, 16, 1, 6); x.fillRect(12, 16, 1, 6);
+    for (const [gx, gy] of [[6, 5], [8, 6], [10, 5], [12, 7], [7, 9], [10, 9], [9, 12], [12, 11], [5, 12]]) {
+      pcircle(x, gx, gy, 1, '#6a3fa0'); x.fillStyle = '#b48be0'; x.fillRect(gx, gy - 1, 1, 1);
+    }
+    x.fillStyle = '#4f8a3a'; x.fillRect(13, 4, 2, 2);
+  } else if (v === 1) { // мусорный бак
+    x.fillStyle = '#143524'; x.fillRect(2, 2, 16, 21);
+    x.fillStyle = '#2f7d4f'; x.fillRect(3, 3, 14, 11);
+    x.fillStyle = '#4fa36f'; x.fillRect(3, 3, 14, 1); x.fillRect(3, 8, 14, 1);
+    x.fillStyle = '#256640'; x.fillRect(3, 15, 14, 7);
+    x.fillStyle = '#ffd23f'; x.fillRect(3, 18, 14, 1);
+    x.fillStyle = '#143524'; x.fillRect(9, 9, 2, 1);
+  } else { // квеври
+    pcircle(x, 10, 13, 8, '#2b1b12'); pcircle(x, 10, 13, 7, '#b8683a');
+    pcircle(x, 8, 11, 3, '#cf8250');
+    x.fillStyle = '#8f4a26'; x.fillRect(5, 17, 11, 1); x.fillRect(7, 19, 7, 1);
+    x.fillStyle = '#2b1b12'; x.fillRect(5, 2, 10, 5);
+    x.fillStyle = '#d98a55'; x.fillRect(6, 3, 8, 3);
+    x.fillStyle = '#3a1d10'; x.fillRect(7, 4, 6, 1);
+  }
+}));
+
+function bowl(full) {
+  return mk(16, 10, x => {
+    x.fillStyle = '#2b1b12'; x.fillRect(1, 3, 14, 6); x.fillRect(2, 2, 12, 8);
+    x.fillStyle = full ? '#e0453a' : '#77707c'; x.fillRect(2, 4, 12, 4); x.fillRect(3, 8, 10, 1);
+    x.fillStyle = full ? '#8f5a2b' : '#3a3540'; x.fillRect(3, 3, 10, 2);
+    if (full) { x.fillStyle = '#f3e2c0'; x.fillRect(5, 1, 6, 2); x.fillRect(4, 0, 2, 2); x.fillRect(10, 0, 2, 2); x.fillRect(4, 2, 2, 1); x.fillRect(10, 2, 2, 1); }
+    x.fillStyle = 'rgba(255,255,255,.35)'; x.fillRect(3, 5, 3, 1);
+  });
+}
+const BOWL = [bowl(false), bowl(true)];
+
+// ---------- audio ----------
+let actx = null;
+function beep(f, d, type, to) {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+    o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
+    if (to) o.frequency.exponentialRampToValueAtTime(to, t + d);
+    g.gain.setValueAtTime(.08, t); g.gain.exponentialRampToValueAtTime(.001, t + d);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + d);
+  } catch (e) {}
+}
+
+// ---------- state ----------
+let grid, hidden, items, poops, flames, breaking, enemies, puffs, player, exitPos;
+let level = 1, score = 0, lives = 3, timeLeft = 0, mode = 'title', modeT = 0, clock = 0;
+const keys = { poop: false }, dirStack = [];
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+
+function newLevel() {
+  grid = []; hidden = {}; items = []; poops = []; flames = []; breaking = []; enemies = []; puffs = []; exitPos = null;
+  const crates = [], free = [];
+  for (let r = 0; r < ROWS; r++) {
+    grid.push([]);
+    for (let c = 0; c < COLS; c++) {
+      let t = EMPTY;
+      if (r === 0 || c === 0 || r === ROWS - 1 || c === COLS - 1) t = WALL;
+      else if (r % 2 === 0 && c % 2 === 0) t = HOUSE;
+      else if (c + r > 3 && Math.random() < 0.55) { t = CRATE; crates.push([c, r]); }
+      else if (c + r >= 8) free.push([c, r]);
+      grid[r].push(t);
+    }
+  }
+  const take = arr => arr.splice(Math.floor(Math.random() * arr.length), 1)[0];
+  const ex = take(crates); hidden[ex] = 'E';
+  for (const t of ['P', 'P', 'R', 'R', 'S']) { if (crates.length) hidden[take(crates)] = t; }
+  const n = Math.min(3 + level, 9);
+  for (let i = 0; i < n; i++) {
+    let cell = free.length ? take(free) : null;
+    if (!cell) { cell = take(crates); if (!cell) break; grid[cell[1]][cell[0]] = EMPTY; delete hidden[cell]; }
+    let type = 'cat';
+    if (level >= 2 && i % 3 === 1) type = 'pigeon';
+    if (level >= 3 && i % 4 === 3) type = 'janitor';
+    enemies.push({ x: cell[0], y: cell[1], fx: cell[0], fy: cell[1], tx: cell[0], ty: cell[1], dx: 0, dy: 0, type, face: 1 });
+  }
+  const keep = player || {};
+  player = { x: 1, y: 1, dir: 'down', anim: 0, inv: 2, dead: 0, maxPoops: keep.maxPoops || 1, range: keep.range || 1, speed: keep.speed || 3.2, moving: false };
+  timeLeft = 200;
+}
+
+const poopAt = (c, r) => poops.find(p => p.c === c && p.r === r);
+function solid(c, r, e) {
+  if (grid[r][c]) return true;
+  return !!poopAt(c, r) && !(e && Math.round(e.x) === c && Math.round(e.y) === r);
+}
+
+function movePlayer(dx, dy, dist) {
+  const p = player, cx = Math.round(p.x), cy = Math.round(p.y);
+  const a = dx ? 'x' : 'y', o = dx ? 'y' : 'x', d = dx || dy, ca = dx ? cx : cy, co = dx ? cy : cx;
+  const blocked = solid(cx + dx, cy + dy, p);
+  const off = p[o] - co;
+  if (Math.abs(off) > 0.001) {
+    if (blocked) return;
+    const m = Math.min(dist, Math.abs(off));
+    p[o] -= Math.sign(off) * m; dist -= m;
+    if (Math.abs(p[o] - co) < 0.001) p[o] = co;
+    if (dist <= 0) return;
+  }
+  let n = p[a] + d * dist;
+  if (blocked) n = d > 0 ? (p[a] <= ca ? Math.min(n, ca) : p[a]) : (p[a] >= ca ? Math.max(n, ca) : p[a]);
+  p[a] = n;
+}
+
+function dropPoop() {
+  const c = Math.round(player.x), r = Math.round(player.y);
+  if (poops.length >= player.maxPoops || poopAt(c, r)) return;
+  poops.push({ c, r, t: 2.2, range: player.range });
+  beep(180, .12, 'triangle', 90);
+}
+
+function explode(p) {
+  poops.splice(poops.indexOf(p), 1);
+  flames.push({ c: p.c, r: p.r, t: .5 });
+  for (const [dx, dy] of Object.values(DIRS)) {
+    for (let i = 1; i <= p.range; i++) {
+      const c = p.c + dx * i, r = p.r + dy * i, g = grid[r][c];
+      if (g === WALL || g === HOUSE) break;
+      if (g === CRATE) {
+        grid[r][c] = EMPTY; breaking.push({ c, r, t: .4, v: hash(c, r, level) % 3 });
+        const h = hidden[[c, r]];
+        if (h === 'E') exitPos = { c, r }; else if (h) items.push({ c, r, type: h });
+        break;
+      }
+      flames.push({ c, r, t: .5 });
+      const q = poopAt(c, r); if (q) q.t = Math.min(q.t, .08);
+    }
+  }
+  beep(120, .35, 'sawtooth', 40); beep(700, .2, 'square', 200);
+}
+
+function killPlayer() {
+  if (player.dead || player.inv > 0) return;
+  player.dead = 1.4; beep(500, .6, 'square', 60);
+}
+
+function pickDir(e) {
+  const opts = Object.values(DIRS).filter(([dx, dy]) => !solid(e.tx + dx, e.ty + dy, e));
+  if (!opts.length) { e.dx = e.dy = 0; return; }
+  let ch = null;
+  if (e.type === 'janitor' && Math.random() < .75) {
+    const best = opts.slice().sort((a, b) =>
+      Math.hypot(e.tx + a[0] - player.x, e.ty + a[1] - player.y) - Math.hypot(e.tx + b[0] - player.x, e.ty + b[1] - player.y));
+    ch = best[0];
+  } else {
+    const fwd = opts.find(([dx, dy]) => dx === e.dx && dy === e.dy);
+    const noBack = opts.filter(([dx, dy]) => !(dx === -e.dx && dy === -e.dy));
+    if (fwd && Math.random() < .7) ch = fwd;
+    else { const pool = noBack.length ? noBack : opts; ch = pool[Math.floor(Math.random() * pool.length)]; }
+  }
+  e.dx = ch[0]; e.dy = ch[1]; e.fx = e.tx; e.fy = e.ty; e.tx += ch[0]; e.ty += ch[1];
+  if (ch[0]) e.face = ch[0];
+}
+
+function update(dt) {
+  clock += dt;
+  if (mode === 'clear') { modeT -= dt; if (modeT <= 0) { level++; newLevel(); setMode('play'); } return; }
+  if (mode !== 'play') return;
+  const p = player;
+
+  // игрок
+  if (p.dead > 0) {
+    p.dead -= dt;
+    if (p.dead <= 0) {
+      lives--;
+      if (lives <= 0) { setMode('over'); return; }
+      p.x = 1; p.y = 1; p.dir = 'down'; p.inv = 2.5; p.dead = 0; timeLeft = Math.max(timeLeft, 60);
+    }
+  } else {
+    p.inv = Math.max(0, p.inv - dt);
+    const d = dirStack[dirStack.length - 1];
+    p.moving = !!d;
+    if (d) {
+      const ox = p.x, oy = p.y;
+      p.dir = d; movePlayer(DIRS[d][0], DIRS[d][1], p.speed * dt);
+      p.anim += Math.abs(p.x - ox) + Math.abs(p.y - oy);
+    }
+    if (keys.poop) { keys.poop = false; dropPoop(); }
+    const c = Math.round(p.x), r = Math.round(p.y);
+    const it = items.findIndex(i => i.c === c && i.r === r);
+    if (it >= 0) {
+      const t = items[it].type; items.splice(it, 1); score += 50;
+      if (t === 'P') p.maxPoops = Math.min(p.maxPoops + 1, 6);
+      if (t === 'R') p.range = Math.min(p.range + 1, 6);
+      if (t === 'S') p.speed = Math.min(p.speed + .5, 5);
+      beep(600, .08); setTimeout(() => beep(900, .12), 80);
+    }
+    if (exitPos && !enemies.length && c === exitPos.c && r === exitPos.r && Math.hypot(p.x - c, p.y - r) < .35) {
+      score += 500 + Math.floor(timeLeft) * 5; setMode('clear'); modeT = 2.5;
+      [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, .15), i * 120));
+      return;
+    }
+    timeLeft -= dt; if (timeLeft <= 0) { timeLeft = 0; killPlayer(); }
+  }
+
+  // кучки и вонь
+  for (const q of poops.slice()) { q.t -= dt; if (q.t <= 0 && poops.includes(q)) explode(q); }
+  for (const f of flames) f.t -= dt;
+  flames = flames.filter(f => f.t > 0);
+  for (const b of breaking) b.t -= dt;
+  breaking = breaking.filter(b => b.t > 0);
+  for (const u of puffs) u.t -= dt;
+  puffs = puffs.filter(u => u.t > 0);
+
+  // враги
+  for (const e of enemies) {
+    const sp = ENEMY[e.type].speed * (1 + (level - 1) * .04) * dt;
+    if (e.dx === 0 && e.dy === 0) pickDir(e);
+    else {
+      if (solid(e.tx, e.ty, e)) { // на пути появилась кучка — разворот
+        [e.fx, e.tx] = [e.tx, e.fx]; [e.fy, e.ty] = [e.ty, e.fy]; e.dx = -e.dx; e.dy = -e.dy; if (e.dx) e.face = e.dx;
+      }
+      e.x += e.dx * sp; e.y += e.dy * sp;
+      if ((e.tx - e.x) * e.dx + (e.ty - e.y) * e.dy <= 0) { e.x = e.tx; e.y = e.ty; pickDir(e); }
+    }
+    if (!p.dead && Math.hypot(e.x - p.x, e.y - p.y) < .6) killPlayer();
+  }
+  for (const f of flames) {
+    if (Math.round(p.x) === f.c && Math.round(p.y) === f.r) killPlayer();
+    for (const e of enemies) if (Math.round(e.x) === f.c && Math.round(e.y) === f.r) e.gone = true;
+  }
+  for (const e of enemies) if (e.gone) { score += ENEMY[e.type].score; puffs.push({ x: e.x, y: e.y, t: .5 }); beep(900, .15, 'square', 300); }
+  enemies = enemies.filter(e => !e.gone);
+}
+
+// ---------- render ----------
+function drawSprite(img, x, y, bob) {
+  ctx.drawImage(img, Math.round(x * TW + TW / 2 - img.width / 2), Math.round(OY + y * TH + 9 - img.height - (bob || 0)));
+}
+function shadow(x, y, w) {
+  ctx.fillStyle = 'rgba(0,0,0,.28)';
+  const sx = Math.round(x * TW + TW / 2), sy = Math.round(OY + y * TH + 8);
+  ctx.fillRect(sx - w, sy, w * 2, 2); ctx.fillRect(sx - w + 1, sy + 2, w * 2 - 2, 1);
+}
+
+function draw() {
+  ctx.fillStyle = '#1b1626'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!grid) return;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const sx = c * TW, sy = OY + r * TH;
+    ctx.drawImage(GROUND[hash(c, r, level) % 4], sx, sy);
+    if (r > 0 && grid[r][c] === EMPTY) {
+      ctx.fillStyle = 'rgba(0,0,0,.3)';
+      if (grid[r - 1][c] && grid[r - 1][c] !== CRATE) ctx.fillRect(sx, sy, TW, 3);
+      if (grid[r][c - 1] && grid[r][c - 1] !== CRATE) ctx.fillRect(sx, sy, 3, TH);
+    }
+  }
+  if (exitPos) {
+    const open = !enemies.length;
+    ctx.drawImage(BOWL[open ? 1 : 0], exitPos.c * TW + 2, OY + exitPos.r * TH + 3);
+    if (open && Math.floor(clock * 4) % 2) { ctx.fillStyle = '#fff6c0'; ctx.fillRect(exitPos.c * TW + 3, OY + exitPos.r * TH + 2, 1, 1); ctx.fillRect(exitPos.c * TW + 16, OY + exitPos.r * TH + 6, 1, 1); }
+  }
+
+  const objs = [];
+  for (const i of items) objs.push({ y: i.r - .01, f: () => { shadow(i.c, i.r, 5); drawSprite(ITEM[i.type], i.c, i.r, 1 + Math.floor(clock * 3) % 2); } });
+  for (const q of poops) objs.push({ y: q.r, f: () => {
+    const b = Math.floor(q.t * (q.t < .7 ? 12 : 5)) % 2;
+    drawSprite(POOP, q.c, q.r + .05, b);
+    ctx.fillStyle = '#1a1a1a';
+    for (let k = 0; k < 2; k++) {
+      const a = clock * 7 + k * 3;
+      ctx.fillRect(Math.round(q.c * TW + 10 + Math.cos(a) * 7), Math.round(OY + q.r * TH - 2 + Math.sin(a * 1.3) * 4), 1, 1);
+    }
+  } });
+  for (const f of flames) objs.push({ y: f.r + .02, f: () => {
+    const k = Math.sin(Math.min(1, f.t / .5) * Math.PI), cx = f.c * TW + 10, cy = OY + f.r * TH + 5;
+    const cols = ['#6d8a22', '#9bb53a', '#7a4a21', '#c9d86a'];
+    for (let j = 0; j < 5; j++) {
+      const h = hash(f.c * 7 + j, f.r, Math.floor(clock * 10));
+      pcircle(ctx, cx + (h % 11) - 5, cy + ((h >> 4) % 9) - 4, Math.max(1, Math.round((2 + (h >> 8) % 4) * k)), cols[j % 4]);
+    }
+  } });
+  for (const b of breaking) objs.push({ y: b.r, f: () => {
+    if (Math.floor(b.t * 30) % 2) return;
+    ctx.globalAlpha = .7; ctx.drawImage(CRATES[b.v], b.c * TW, OY + b.r * TH - 6 - Math.round((.4 - b.t) * 10)); ctx.globalAlpha = 1;
+  } });
+  for (const u of puffs) objs.push({ y: u.y, f: () => {
+    const k = 1 - u.t / .5;
+    for (let j = 0; j < 4; j++) pcircle(ctx, Math.round(u.x * TW + 10 + Math.cos(j * 1.6) * k * 9), Math.round(OY + u.y * TH + 2 + Math.sin(j * 1.6) * k * 7), Math.max(1, Math.round(3 * (1 - k))), '#f3e2c0');
+  } });
+  enemies.forEach((e, n) => objs.push({ y: e.y, f: () => {
+    shadow(e.x, e.y, 6);
+    const s = ENEMY[e.type]; drawSprite(e.face > 0 ? s.r : s.l, e.x, e.y + .05, Math.floor(clock * 6 + n) % 2);
+  } }));
+  const p = player;
+  objs.push({ y: p.y + .01, f: () => {
+    if (p.dead > 0) {
+      const img = DOG.down[0], sx = Math.round(p.x * TW + 2), sy = Math.round(OY + p.y * TH + 10);
+      if (Math.floor(p.dead * 12) % 2) ctx.drawImage(img, sx, sy - 8, 16, 8);
+      return;
+    }
+    if (p.inv > 0 && Math.floor(clock * 12) % 2) return;
+    shadow(p.x, p.y, 6);
+    drawSprite(DOG[p.dir][p.moving ? Math.floor(p.anim * 4) % 2 : 0], p.x, p.y + .05);
+  } });
+  objs.sort((a, b) => a.y - b.y);
+
+  let k = 0;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const g = grid[r][c], sx = c * TW, sy = OY + r * TH;
+      if (g === WALL) ctx.drawImage(BORDER[hash(c, r, 5) % 5 === 0 ? 1 : 0], sx, sy - H);
+      else if (g === HOUSE) ctx.drawImage(HOUSES[hash(c, r, level) % 6], sx, sy - H);
+      else if (g === CRATE) ctx.drawImage(CRATES[hash(c, r, level) % 3], sx, sy - 6);
+    }
+    while (k < objs.length && Math.round(objs[k].y) <= r) objs[k++].f();
+  }
+}
+
+function drawSky() {
+  const x = document.getElementById('sky').getContext('2d');
+  ['#2b2350', '#5a3b73', '#b0527a', '#f08a5b', '#ffd08a'].forEach((c, i) => { x.fillStyle = c; x.fillRect(0, i * 10, 300, 14); });
+  pcircle(x, 230, 30, 9, '#fff1b8');
+  x.fillStyle = '#2a2440';
+  for (let i = 0; i < 300; i++) { const h = 20 + Math.round(9 * Math.sin(i / 38 + 1) + 5 * Math.sin(i / 17)); x.fillRect(i, 64 - h - 12, 1, h + 12); }
+  // телебашня
+  x.fillRect(60, 4, 1, 30); x.fillRect(59, 14, 3, 14); x.fillRect(58, 24, 5, 8);
+  x.fillStyle = '#e0453a'; x.fillRect(60, 4, 1, 2); x.fillRect(60, 10, 1, 1);
+  // крепость
+  x.fillStyle = '#3a3152';
+  x.fillRect(180, 22, 60, 12); for (let i = 0; i < 60; i += 4) x.fillRect(180 + i, 20, 2, 2);
+  x.fillRect(176, 16, 8, 18); x.fillRect(236, 14, 8, 20);
+  // храм
+  x.fillRect(120, 26, 22, 14); x.fillRect(127, 18, 8, 8);
+  for (let i = 0; i < 6; i++) x.fillRect(126 + i, 17 - (i < 3 ? i * 2 : (5 - i) * 2) - 1, 2, 8);
+  x.fillRect(130, 6, 1, 6); x.fillRect(129, 8, 3, 1);
+  // дома с балконами
+  for (let i = 0; i < 15; i++) {
+    const h = 12 + hash(i, 3, 1) % 8, bx = i * 20;
+    x.fillStyle = WALLC[i % 6]; x.fillRect(bx, 64 - h, 20, h);
+    x.fillStyle = '#b5533c'; x.fillRect(bx, 64 - h - 3, 20, 3);
+    x.fillStyle = '#2d3f5a'; x.fillRect(bx + 3, 64 - h + 2, 4, 4); x.fillRect(bx + 12, 64 - h + 2, 4, 4);
+    x.fillStyle = BALC[i % 6]; x.fillRect(bx, 64 - h + 7, 20, 1); for (let j = 0; j < 20; j += 2) x.fillRect(bx + j, 64 - h + 8, 1, 2);
+  }
+  x.imageSmoothingEnabled = false;
+  x.drawImage(DOG.right[0], 142, 49);
+}
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+function setMode(m) {
+  mode = m;
+  const o = $('overlay'), show = m !== 'play';
+  o.classList.toggle('hidden', !show);
+  $('sky').style.display = m === 'title' ? '' : 'none';
+  $('oBtn').style.display = m === 'clear' ? 'none' : '';
+  if (m === 'title') {
+    $('oTitle').textContent = 'ТБИЛИССКИЙ ПЁС';
+    $('oText').textContent = 'Оставляй кучки, чтобы разнести ящики и прогнать котов, голубей и дворников. Когда улица чиста — найди миску с косточкой.';
+    $('oHint').textContent = 'СТРЕЛКИ / WASD — бег · ПРОБЕЛ — кучка · P — пауза · хинкали +кучка · чурчхела +сила · хачапури +скорость';
+    $('oBtn').textContent = level > 1 ? 'ПРОДОЛЖИТЬ' : 'ИГРАТЬ';
+  } else if (m === 'over') {
+    $('oTitle').textContent = 'ПОЙМАЛИ!'; $('oText').textContent = 'Очки: ' + score + ' · Район: ' + levelName(); $('oHint').textContent = ''; $('oBtn').textContent = 'ЕЩЁ РАЗ';
+  } else if (m === 'clear') {
+    $('oTitle').textContent = 'УЛИЦА ЧИСТА!'; $('oText').textContent = 'Дальше: ' + LEVELS[level % LEVELS.length]; $('oHint').textContent = '';
+  } else if (m === 'pause') {
+    $('oTitle').textContent = 'ПАУЗА'; $('oText').textContent = ''; $('oHint').textContent = ''; $('oBtn').textContent = 'ДАЛЬШЕ';
+  }
+}
+const levelName = () => LEVELS[(level - 1) % LEVELS.length] + (level > LEVELS.length ? ' +' : '');
+let hudStr = '';
+function hud() {
+  const s = [lives, score, level, Math.ceil(timeLeft), player && player.maxPoops, player && player.range].join();
+  if (s === hudStr) return; hudStr = s;
+  $('hLives').textContent = lives; $('hScore').textContent = score; $('hLevel').textContent = level + '. ' + levelName();
+  $('hTime').textContent = Math.ceil(timeLeft);
+  if (player) { $('hPoops').textContent = player.maxPoops; $('hRange').textContent = player.range; }
+}
+
+$('oBtn').addEventListener('click', () => {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (mode === 'over') { level = 1; score = 0; lives = 3; player = null; newLevel(); }
+  setMode('play'); window.focus();
+});
+
+const KEYMAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right' };
+function press(k) { if (k === 'poop') keys.poop = true; else if (!dirStack.includes(k)) dirStack.push(k); }
+function release(k) { const i = dirStack.indexOf(k); if (i >= 0) dirStack.splice(i, 1); }
+addEventListener('keydown', e => {
+  const k = KEYMAP[e.code];
+  if (k) { press(k); e.preventDefault(); }
+  else if (e.code === 'Space' || e.code === 'KeyX') { e.preventDefault(); if (mode === 'play') { if (!e.repeat) keys.poop = true; } else if (mode !== 'clear' && !e.repeat) $('oBtn').click(); }
+  else if (e.code === 'KeyP' || e.code === 'Escape') { if (mode === 'play') setMode('pause'); else if (mode === 'pause') setMode('play'); }
+  else if (e.code === 'Enter' && mode !== 'play' && mode !== 'clear') $('oBtn').click();
+});
+addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) release(k); });
+addEventListener('blur', () => { dirStack.length = 0; if (mode === 'play') setMode('pause'); });
+document.querySelectorAll('#touch button').forEach(b => {
+  const k = b.dataset.k;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); press(k); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => release(k));
+});
+addEventListener('contextmenu', e => e.preventDefault());
+
+function resize() {
+  const touchH = getComputedStyle($('touch')).display === 'none' ? 0 : 150;
+  const availW = innerWidth - 18, availH = innerHeight - $('hud').offsetHeight - touchH - 30;
+  let s = Math.min(availW / cv.width, availH / cv.height);
+  if (s >= 2) s = Math.floor(s * 2) / 2;
+  s = Math.max(s, .5);
+  cv.style.width = Math.round(cv.width * s) + 'px'; cv.style.height = Math.round(cv.height * s) + 'px';
+  $('hud').style.width = cv.style.width;
+}
+addEventListener('resize', resize);
+
+let last = 0;
+function frame(t) {
+  const dt = Math.min(.05, (t - last) / 1000 || 0); last = t;
+  update(dt); draw(); hud();
+  requestAnimationFrame(frame);
+}
+
+function start(d) {
+  if (d && d.level) { level = d.level | 0 || 1; score = d.score | 0; lives = Math.max(1, d.lives | 0); }
+  newLevel(); drawSky(); setMode('title'); resize();
+  requestAnimationFrame(frame);
+}
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ level, score, lives }));
+if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+</script>
+</body>
+</html>
