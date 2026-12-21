@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Тбилисский пёс</title>
-<meta name="claude:search" content="Тбилисский пёс — аркадная игра-лабиринт в жанре «бомбер» с пиксельной псевдо-3D графикой. Игрок управляет уличной собакой на улицах старого города, оставляет какашки, которые через пару секунд разносят ящики и прогоняют котов, голубей и дворников. Pixel art maze arcade game, bomber-style, dog, canvas, keyboard and touch controls.">
+<meta name="claude:search" content="Тбилисский пёс — аркадная игра-лабиринт в жанре «бомбер» с пиксельной псевдо-3D графикой. Игрок управляет уличной собакой на улицах старого города, оставляет какашки, которые через пару секунд разносят ящики и прогоняют котов, голубей и дворников. После каждых четырёх котов прилетает босс — большая пиксельная голова. Pixel art maze arcade game, bomber-style, dog, canvas, keyboard and touch controls.">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
@@ -31,6 +31,8 @@
   #pad { display: grid; grid-template: repeat(3, 44px) / repeat(3, 44px); gap: 2px; }
   #touch button { padding: 0; font-size: 14px; background: #3a2e4d; color: #f6e9c8; border-bottom-color: #241b33; touch-action: none; }
   #bPoop { width: 84px; height: 84px; border-radius: 50%; font-size: 30px !important; background: #7a4a21 !important; }
+  #acts { display: flex; align-items: center; gap: 10px; }
+  #bMega { width: 52px; height: 52px; border-radius: 50%; font-size: 20px !important; background: #b8860b !important; }
   @media (pointer: coarse) { #touch { display: flex; } }
 </style>
 </head>
@@ -41,7 +43,7 @@
     <span>ОЧКИ <b id="hScore">0</b></span>
     <span><b id="hLevel">—</b></span>
     <span>ВРЕМЯ <b id="hTime">0</b></span>
-    <span>КУЧКИ <b id="hPoops">1</b> СИЛА <b id="hRange">1</b></span>
+    <span>КУЧКИ <b id="hPoops">1</b> СИЛА <b id="hRange">1</b> МЕГА <b id="hMega">0</b></span>
   </div>
   <div id="stage">
     <canvas id="game" width="300" height="244"></canvas>
@@ -59,7 +61,7 @@
       <button data-k="left">◀</button><span></span><button data-k="right">▶</button>
       <span></span><button data-k="down">▼</button><span></span>
     </div>
-    <button id="bPoop" data-k="poop">💩</button>
+    <div id="acts"><button id="bMega" data-k="mega">★</button><button id="bPoop" data-k="poop">💩</button></div>
   </div>
 </div>
 
@@ -75,7 +77,8 @@ ctx.imageSmoothingEnabled = false;
 // ---------- sprites ----------
 const PAL = { k:'#2b1b12', b:'#c8894a', d:'#8f5a2b', w:'#f3e2c0', n:'#1a1a1a', y:'#ffd23f', r:'#e0453a',
   g:'#8e8e9a', p:'#9aa3b5', q:'#6b7386', o:'#f08a24', u:'#3b6ea8', s:'#f0c090', t:'#2e3f66', m:'#7a4a21',
-  h:'#f2d98a', l:'#a66a35', c:'#6b1f2a', C:'#9a3340', G:'#4fa37a', i:'#ff8fa3', x:'#cfc8b8' };
+  h:'#f2d98a', l:'#a66a35', c:'#6b1f2a', C:'#9a3340', G:'#4fa37a', i:'#ff8fa3', x:'#cfc8b8',
+  H:'#3a2a20', J:'#5e4a3a', f:'#dba070', F:'#b97f55', B:'#7f7873', V:'#b5ada5' };
 
 function mk(w, h, fn) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); fn(x); return c; }
 function spr(rows) {
@@ -174,7 +177,30 @@ const JANITOR = spr([
   '...ktttkktttk.m.',
   '...kttk..kttkhhh',
   '...kkkk..kkkkhhh']);
+const BOSS = spr([
+  '......kkkkkkkk......',
+  '....kkHHHHHHHHkk....',
+  '...kHHJJHHHHHHHHk...',
+  '..kHHJJHHHHHHHHHHk..',
+  '..kHHHHHHHHHHHHHHk..',
+  '.kHHHffffffffffHHHk.',
+  '.kHHffffffffffffHHk.',
+  '.kHfffffffffffffFHk.',
+  '.kffHHHHffffHHHHffk.',
+  'kFffwnnwffffwnnwffFk',
+  'kFfffffffFFffffffFFk',
+  '.kfffffffFFfffffffk.',
+  '.kffffffFFFFffffFfk.',
+  '.kBfffffffffffffBBk.',
+  '.kBBVVVVVVVVVVVBBBk.',
+  '.kBBVBrrrrrrrrBVBBk.',
+  '..kBBVVVVVVVVVVBBk..',
+  '..kBBBVVVVVVVVBBBk..',
+  '...kBBBBVVVVBBBBk...',
+  '....kkBBBBBBBBkk....',
+  '......kkkkkkkk......']);
 const ENEMY = {
+  boss: { speed: 2.8, score: 1000 },
   cat: { r: CAT, l: flip(CAT), speed: 1.4, score: 100 },
   pigeon: { r: PIGEON, l: flip(PIGEON), speed: 2.3, score: 200 },
   janitor: { r: JANITOR, l: flip(JANITOR), speed: 1.8, score: 400 }
@@ -337,10 +363,37 @@ function beep(f, d, type, to) {
   } catch (e) {}
 }
 
+let music = null;
+const RIFF = [82.4, 82.4, 87.3, 82.4, 98, 82.4, 87.3, 82.4, 82.4, 82.4, 116.5, 82.4, 110, 82.4, 98, 87.3];
+function tone(f, t, d, type, vol, to) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + d);
+  o.connect(g).connect(actx.destination); o.start(t); o.stop(t + d);
+}
+function setMusic(on) {
+  if (!actx || on === !!music) return;
+  if (!on) { clearInterval(music); music = null; return; }
+  let step = 0, next = actx.currentTime + .05;
+  music = setInterval(() => {
+    try {
+      while (next < actx.currentTime + .2) {
+        const f = RIFF[step % 16];
+        tone(f, next, .085, 'sawtooth', .07);
+        tone(f * 2, next, .05, 'square', .025);
+        if (step % 4 === 0) tone(130, next, .12, 'sine', .16, 40);
+        if (step % 16 === 6 || step % 16 === 14) tone(step % 32 < 16 ? 466 : 494, next, .17, 'square', .04);
+        step++; next += .088;
+      }
+    } catch (e) {}
+  }, 40);
+}
+
 // ---------- state ----------
 let grid, hidden, items, poops, flames, breaking, enemies, puffs, player, exitPos;
+let catsKilled = 0;
 let level = 1, score = 0, lives = 3, timeLeft = 0, mode = 'title', modeT = 0, clock = 0;
-const keys = { poop: false }, dirStack = [];
+const keys = { poop: false, mega: false }, dirStack = [];
 const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 
 function newLevel() {
@@ -360,17 +413,18 @@ function newLevel() {
   const take = arr => arr.splice(Math.floor(Math.random() * arr.length), 1)[0];
   const ex = take(crates); hidden[ex] = 'E';
   for (const t of ['P', 'P', 'R', 'R', 'S']) { if (crates.length) hidden[take(crates)] = t; }
-  const n = Math.min(3 + level, 9);
-  for (let i = 0; i < n; i++) {
+  const types = [];
+  for (let i = 0; i < Math.min(4 + Math.floor(level / 3), 8); i++) types.push('cat');
+  for (let i = 0; i < Math.min(level - 1, 3); i++) types.push('pigeon');
+  for (let i = 0; i < Math.min(Math.floor(level / 2), 3) && level >= 3; i++) types.push('janitor');
+  for (const type of types) {
     let cell = free.length ? take(free) : null;
     if (!cell) { cell = take(crates); if (!cell) break; grid[cell[1]][cell[0]] = EMPTY; delete hidden[cell]; }
-    let type = 'cat';
-    if (level >= 2 && i % 3 === 1) type = 'pigeon';
-    if (level >= 3 && i % 4 === 3) type = 'janitor';
     enemies.push({ x: cell[0], y: cell[1], fx: cell[0], fy: cell[1], tx: cell[0], ty: cell[1], dx: 0, dy: 0, type, face: 1 });
   }
+  catsKilled = 0;
   const keep = player || {};
-  player = { x: 1, y: 1, dir: 'down', anim: 0, inv: 2, dead: 0, maxPoops: keep.maxPoops || 1, range: keep.range || 1, speed: keep.speed || 3.2, moving: false };
+  player = { x: 1, y: 1, dir: 'down', anim: 0, inv: 2, dead: 0, maxPoops: keep.maxPoops || 1, range: keep.range || 1, speed: keep.speed || 3.2, mega: keep.mega || 0, moving: false };
   timeLeft = 200;
 }
 
@@ -397,24 +451,60 @@ function movePlayer(dx, dy, dist) {
   p[a] = n;
 }
 
-function dropPoop() {
+function dropPoop(mega) {
   const c = Math.round(player.x), r = Math.round(player.y);
-  if (poops.length >= player.maxPoops || poopAt(c, r)) return;
+  if (poopAt(c, r)) return;
+  if (mega) { player.mega--; poops.push({ c, r, t: 3, range: 0, mega: true }); beep(140, .25, 'sawtooth', 60); return; }
+  if (poops.filter(q => !q.mega).length >= player.maxPoops) return;
   poops.push({ c, r, t: 2.2, range: player.range });
   beep(180, .12, 'triangle', 90);
 }
 
+function breakCrate(c, r) {
+  grid[r][c] = EMPTY; breaking.push({ c, r, t: .4, v: hash(c, r, level) % 3 });
+  const h = hidden[[c, r]];
+  if (h === 'E') exitPos = { c, r }; else if (h) items.push({ c, r, type: h });
+}
+const MEGA_R = COLS * .3;
+function megaExplode(p) {
+  for (let r = 1; r < ROWS - 1; r++) for (let c = 1; c < COLS - 1; c++) {
+    if (Math.hypot(c - p.c, r - p.r) > MEGA_R) continue;
+    if (grid[r][c] === CRATE) breakCrate(c, r);
+    if (grid[r][c] === EMPTY) { flames.push({ c, r, t: .7 }); const q = poopAt(c, r); if (q) q.t = Math.min(q.t, .08); }
+  }
+  megaFlash = .4;
+  beep(90, .8, 'sawtooth', 30); beep(300, .5, 'square', 50); beep(1200, .3, 'square', 200);
+}
+let megaFlash = 0;
+function spawnBoss() {
+  const corners = [[1, 1], [COLS - 2, 1], [1, ROWS - 2], [COLS - 2, ROWS - 2]];
+  corners.sort((a, b) => Math.hypot(b[0] - player.x, b[1] - player.y) - Math.hypot(a[0] - player.x, a[1] - player.y));
+  enemies.push({ type: 'boss', x: corners[0][0], y: corners[0][1], gx: corners[0][0], gy: corners[0][1], spawn: 1.8, re: 0, face: 1 });
+  beep(60, 1.2, 'sawtooth', 200);
+}
+function updateBoss(e, dt) {
+  if (e.spawn > 0) { e.spawn -= dt; return; }
+  e.re -= dt;
+  let dx = e.gx - e.x, dy = e.gy - e.y, d = Math.hypot(dx, dy);
+  if (e.re <= 0 || d < .1) {
+    if (Math.random() < .6) { e.gx = player.x; e.gy = player.y; }
+    else { e.gx = 1 + Math.random() * (COLS - 3); e.gy = 1 + Math.random() * (ROWS - 3); }
+    e.re = 1 + Math.random(); dx = e.gx - e.x; dy = e.gy - e.y; d = Math.hypot(dx, dy);
+  }
+  const sp = Math.min(d, ENEMY.boss.speed * (1 + (level - 1) * .04) * dt);
+  if (d > 0) { e.x += dx / d * sp; e.y += dy / d * sp; }
+  if (!player.dead && Math.hypot(e.x - player.x, e.y - player.y) < .8) killPlayer();
+}
 function explode(p) {
   poops.splice(poops.indexOf(p), 1);
+  if (p.mega) return megaExplode(p);
   flames.push({ c: p.c, r: p.r, t: .5 });
   for (const [dx, dy] of Object.values(DIRS)) {
     for (let i = 1; i <= p.range; i++) {
       const c = p.c + dx * i, r = p.r + dy * i, g = grid[r][c];
       if (g === WALL || g === HOUSE) break;
       if (g === CRATE) {
-        grid[r][c] = EMPTY; breaking.push({ c, r, t: .4, v: hash(c, r, level) % 3 });
-        const h = hidden[[c, r]];
-        if (h === 'E') exitPos = { c, r }; else if (h) items.push({ c, r, type: h });
+        breakCrate(c, r);
         break;
       }
       flames.push({ c, r, t: .5 });
@@ -471,6 +561,7 @@ function update(dt) {
       p.anim += Math.abs(p.x - ox) + Math.abs(p.y - oy);
     }
     if (keys.poop) { keys.poop = false; dropPoop(); }
+    if (keys.mega) { keys.mega = false; if (p.mega > 0) dropPoop(true); }
     const c = Math.round(p.x), r = Math.round(p.y);
     const it = items.findIndex(i => i.c === c && i.r === r);
     if (it >= 0) {
@@ -498,7 +589,9 @@ function update(dt) {
   puffs = puffs.filter(u => u.t > 0);
 
   // враги
+  megaFlash = Math.max(0, megaFlash - dt);
   for (const e of enemies) {
+    if (e.type === 'boss') { updateBoss(e, dt); continue; }
     const sp = ENEMY[e.type].speed * (1 + (level - 1) * .04) * dt;
     if (e.dx === 0 && e.dy === 0) pickDir(e);
     else {
@@ -512,9 +605,20 @@ function update(dt) {
   }
   for (const f of flames) {
     if (Math.round(p.x) === f.c && Math.round(p.y) === f.r) killPlayer();
-    for (const e of enemies) if (Math.round(e.x) === f.c && Math.round(e.y) === f.r) e.gone = true;
+    for (const e of enemies) {
+      if (e.type === 'boss') { if (!(e.spawn > 0) && Math.hypot(e.x - f.c, e.y - f.r) < .75) e.gone = true; }
+      else if (Math.round(e.x) === f.c && Math.round(e.y) === f.r) e.gone = true;
+    }
   }
-  for (const e of enemies) if (e.gone) { score += ENEMY[e.type].score; puffs.push({ x: e.x, y: e.y, t: .5 }); beep(900, .15, 'square', 300); }
+  for (const e of enemies.slice()) if (e.gone) {
+    score += ENEMY[e.type].score; puffs.push({ x: e.x, y: e.y, t: .5 }); beep(900, .15, 'square', 300);
+    if (e.type === 'cat' && ++catsKilled % 4 === 0) spawnBoss();
+    if (e.type === 'boss') {
+      p.mega += 3;
+      for (let j = 0; j < 4; j++) puffs.push({ x: e.x + Math.cos(j * 1.6) * .6, y: e.y + Math.sin(j * 1.6) * .6, t: .5 + j * .1 });
+      [392, 523, 659, 784].forEach((f, i) => setTimeout(() => beep(f, .14), i * 90));
+    }
+  }
   enemies = enemies.filter(e => !e.gone);
 }
 
@@ -550,7 +654,12 @@ function draw() {
   for (const i of items) objs.push({ y: i.r - .01, f: () => { shadow(i.c, i.r, 5); drawSprite(ITEM[i.type], i.c, i.r, 1 + Math.floor(clock * 3) % 2); } });
   for (const q of poops) objs.push({ y: q.r, f: () => {
     const b = Math.floor(q.t * (q.t < .7 ? 12 : 5)) % 2;
-    drawSprite(POOP, q.c, q.r + .05, b);
+    if (q.mega) {
+      const px = q.c * TW + 1, py = OY + q.r * TH - 6 - b;
+      ctx.drawImage(POOP, px, py, 18, 15);
+      ctx.fillStyle = Math.floor(clock * 10) % 2 ? '#ffd23f' : '#fff6c0';
+      for (let j = 0; j < 4; j++) { const a = clock * 5 + j * 1.57; ctx.fillRect(Math.round(px + 9 + Math.cos(a) * 11), Math.round(py + 7 + Math.sin(a) * 8), 2, 2); }
+    } else drawSprite(POOP, q.c, q.r + .05, b);
     ctx.fillStyle = '#1a1a1a';
     for (let k = 0; k < 2; k++) {
       const a = clock * 7 + k * 3;
@@ -573,7 +682,7 @@ function draw() {
     const k = 1 - u.t / .5;
     for (let j = 0; j < 4; j++) pcircle(ctx, Math.round(u.x * TW + 10 + Math.cos(j * 1.6) * k * 9), Math.round(OY + u.y * TH + 2 + Math.sin(j * 1.6) * k * 7), Math.max(1, Math.round(3 * (1 - k))), '#f3e2c0');
   } });
-  enemies.forEach((e, n) => objs.push({ y: e.y, f: () => {
+  enemies.forEach((e, n) => e.type !== 'boss' && objs.push({ y: e.y, f: () => {
     shadow(e.x, e.y, 6);
     const s = ENEMY[e.type]; drawSprite(e.face > 0 ? s.r : s.l, e.x, e.y + .05, Math.floor(clock * 6 + n) % 2);
   } }));
@@ -599,6 +708,15 @@ function draw() {
       else if (g === CRATE) ctx.drawImage(CRATES[hash(c, r, level) % 3], sx, sy - 6);
     }
     while (k < objs.length && Math.round(objs[k].y) <= r) objs[k++].f();
+  }
+  if (megaFlash > 0) { ctx.fillStyle = 'rgba(255,246,192,' + megaFlash + ')'; ctx.fillRect(0, 0, cv.width, cv.height); }
+  for (const e of enemies) if (e.type === 'boss') {
+    const sp = e.spawn > 0;
+    const a = sp ? (Math.floor(clock * 10) % 2 ? .5 : 0) : .1 + .07 * Math.sin(clock * 9);
+    ctx.fillStyle = 'rgba(150,0,30,' + a + ')'; ctx.fillRect(0, 0, cv.width, cv.height);
+    shadow(e.x, e.y, 10);
+    if (sp && Math.floor(clock * 14) % 2) continue;
+    ctx.drawImage(BOSS, Math.round(e.x * TW + TW / 2 - 20), Math.round(OY + e.y * TH + 3 - 42 + Math.sin(clock * 5) * 2), 40, 42);
   }
 }
 
@@ -642,7 +760,7 @@ function setMode(m) {
   if (m === 'title') {
     $('oTitle').textContent = 'ТБИЛИССКИЙ ПЁС';
     $('oText').textContent = 'Оставляй кучки, чтобы разнести ящики и прогнать котов, голубей и дворников. Когда улица чиста — найди миску с косточкой.';
-    $('oHint').textContent = 'СТРЕЛКИ / WASD — бег · ПРОБЕЛ — кучка · P — пауза · хинкали +кучка · чурчхела +сила · хачапури +скорость';
+    $('oHint').textContent = 'СТРЕЛКИ / WASD — бег · ПРОБЕЛ — кучка · E — мега-кучка · P — пауза · каждые 4 кота вызывают босса · хинкали +кучка · чурчхела +сила · хачапури +скорость';
     $('oBtn').textContent = level > 1 ? 'ПРОДОЛЖИТЬ' : 'ИГРАТЬ';
   } else if (m === 'over') {
     $('oTitle').textContent = 'ПОЙМАЛИ!'; $('oText').textContent = 'Очки: ' + score + ' · Район: ' + levelName(); $('oHint').textContent = ''; $('oBtn').textContent = 'ЕЩЁ РАЗ';
@@ -655,11 +773,11 @@ function setMode(m) {
 const levelName = () => LEVELS[(level - 1) % LEVELS.length] + (level > LEVELS.length ? ' +' : '');
 let hudStr = '';
 function hud() {
-  const s = [lives, score, level, Math.ceil(timeLeft), player && player.maxPoops, player && player.range].join();
+  const s = [lives, score, level, Math.ceil(timeLeft), player && player.maxPoops, player && player.range, player && player.mega].join();
   if (s === hudStr) return; hudStr = s;
   $('hLives').textContent = lives; $('hScore').textContent = score; $('hLevel').textContent = level + '. ' + levelName();
   $('hTime').textContent = Math.ceil(timeLeft);
-  if (player) { $('hPoops').textContent = player.maxPoops; $('hRange').textContent = player.range; }
+  if (player) { $('hPoops').textContent = player.maxPoops; $('hRange').textContent = player.range; $('hMega').textContent = player.mega; }
 }
 
 $('oBtn').addEventListener('click', () => {
@@ -669,12 +787,13 @@ $('oBtn').addEventListener('click', () => {
 });
 
 const KEYMAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right' };
-function press(k) { if (k === 'poop') keys.poop = true; else if (!dirStack.includes(k)) dirStack.push(k); }
+function press(k) { if (k === 'poop') keys.poop = true; else if (k === 'mega') keys.mega = true; else if (!dirStack.includes(k)) dirStack.push(k); }
 function release(k) { const i = dirStack.indexOf(k); if (i >= 0) dirStack.splice(i, 1); }
 addEventListener('keydown', e => {
   const k = KEYMAP[e.code];
   if (k) { press(k); e.preventDefault(); }
   else if (e.code === 'Space' || e.code === 'KeyX') { e.preventDefault(); if (mode === 'play') { if (!e.repeat) keys.poop = true; } else if (mode !== 'clear' && !e.repeat) $('oBtn').click(); }
+  else if (e.code === 'KeyE' || e.code === 'KeyM' || e.code.startsWith('Shift')) { if (mode === 'play' && !e.repeat) keys.mega = true; }
   else if (e.code === 'KeyP' || e.code === 'Escape') { if (mode === 'play') setMode('pause'); else if (mode === 'pause') setMode('play'); }
   else if (e.code === 'Enter' && mode !== 'play' && mode !== 'clear') $('oBtn').click();
 });
@@ -702,6 +821,7 @@ let last = 0;
 function frame(t) {
   const dt = Math.min(.05, (t - last) / 1000 || 0); last = t;
   update(dt); draw(); hud();
+  setMusic(mode === 'play' && enemies.some(e => e.type === 'boss'));
   requestAnimationFrame(frame);
 }
 
