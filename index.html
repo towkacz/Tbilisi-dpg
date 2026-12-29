@@ -55,7 +55,10 @@
     width: 100%;
     height: 100%;
     display: block;
+    cursor: grab;
   }
+  #gl.dragging { cursor: grabbing; }
+  .icon-btn.hidden { display: none; }
 
   /* ---------- HUD ---------- */
   #hud {
@@ -475,6 +478,7 @@
       <span class="stat" title="Мега-кучки">★ <b id="hMega">0</b></span>
       <span class="sep"></span>
       <button id="btnCam" class="icon-btn" title="Сменить камеру (C)">🎥 <span class="txt">Обзор</span></button>
+      <button id="btnResetCam" class="icon-btn hidden" title="Сбросить 3D-ракурс (R или двойной клик)">↺</button>
       <button id="btnSnd" class="icon-btn" title="Звук (V)">🔊</button>
       <button id="btnQual" class="icon-btn" title="Качество графики">HD</button>
       <button id="btnPause" class="icon-btn" title="Пауза (P)">⏸</button>
@@ -498,6 +502,7 @@
       </div>
       <p id="oHint" class="hint">
         WASD / стрелки — бег · Пробел — кучка · E / Shift — мега-кучка · C — камера · P — пауза.<br>
+        Мышь + колёсико — вращение и наклон 3D-камеры · Двойной клик / R — сброс вида.<br>
         Каждые 4 кота вызывают летающего босса (+3 мега-кучки за победу).
       </p>
       <div class="actions">
@@ -1698,10 +1703,11 @@ function update(dt) {
     p.moving = !!d;
     if (d) {
       const ox = p.x, oy = p.y;
+      const [gdx, gdy] = screenDirToGrid(d);
       p.dir = d;
-      movePlayer(DIRS[d][0], DIRS[d][1], p.speed * dt);
+      movePlayer(gdx, gdy, p.speed * dt);
       p.anim += Math.abs(p.x - ox) + Math.abs(p.y - oy);
-      const targetRot = Math.atan2(DIRS[d][0], DIRS[d][1]);
+      const targetRot = Math.atan2(gdx, gdy);
       p.rot = angleLerp(p.rot, targetRot, dt * 16);
     }
     if (keys.poop) { keys.poop = false; dropPoop(false); }
@@ -1937,7 +1943,12 @@ function update(dt) {
   if (shakeT > 0) { shakeT = Math.max(0, shakeT - dt); if (shakeT === 0) shakeAmt = 0; }
 }
 
-// ---------- Responsive Camera Positioning ----------
+// ---------- Responsive & Interactive 3D Camera ----------
+const PITCH_MIN = 0.34, PITCH_MAX = 1.46; // ~20° (street-level) to ~84° (top-down)
+const ZOOM_MIN = 0.48, ZOOM_MAX = 1.65;
+let orbitYaw = 0, orbitPitch = null, orbitZoom = 1;
+let camYaw = 0, camPitch = 0.96, camZoom = 1;
+
 const camTarget = new THREE.Vector3(0, 0, 0);
 const desiredCamPos = new THREE.Vector3(0, 18, 12);
 const desiredTarget = new THREE.Vector3(0, 0, 0);
@@ -1947,15 +1958,45 @@ for (const x of [-HALF_X - 0.85, HALF_X + 0.85])
     for (const z of [-HALF_Z - 0.85, HALF_Z + 0.85])
       bboxCorners.push(new THREE.Vector3(x, y, z));
 
-function computeOverviewCamera(outPos, outTarget) {
+function defaultPitch() {
+  if (camMode === 'follow') return 0.80;
+  return (isTouchDevice && camera.aspect < 0.92) ? 1.06 : 0.96;
+}
+
+function screenDirToGrid(dirKey) {
+  const [sx, sy] = DIRS[dirKey];
+  const c = Math.cos(camYaw), s = Math.sin(camYaw);
+  const wx = sx * c + sy * s;
+  const wz = -sx * s + sy * c;
+  if (Math.abs(wx) >= Math.abs(wz)) return [wx >= 0 ? 1 : -1, 0];
+  return [0, wz >= 0 ? 1 : -1];
+}
+
+function updateResetBtn() {
+  const custom = Math.abs(orbitYaw) > 0.02 || orbitPitch !== null || Math.abs(orbitZoom - 1) > 0.02;
+  $('btnResetCam').classList.toggle('hidden', !custom);
+}
+
+function resetCameraView(silent = false) {
+  // Wrap current yaw to [-PI, PI] so reset takes the shortest smooth rotation back to 0
+  camYaw = ((camYaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+  orbitYaw = 0;
+  orbitPitch = null;
+  orbitZoom = 1;
+  updateResetBtn();
+  if (!silent) toast('3D-ракурс сброшен');
+}
+
+function computeOverviewCamera(outPos, outTarget, yaw = 0, pitch = null, zoom = 1) {
   const aspect = camera.aspect;
   const portraitTouch = isTouchDevice && aspect < 0.92;
-  // Slightly shift target in Z on portrait touch screens so the board sits nicely above the joystick
-  outTarget.set(0, 0, portraitTouch ? 1.35 : 0.25);
+  const shift = portraitTouch ? 1.35 : 0.25;
+  outTarget.set(Math.sin(yaw) * shift, 0, Math.cos(yaw) * shift);
 
-  const pitch = portraitTouch ? 1.06 : 0.96; // ~61° on vertical phones, ~55° on desktop
-  const backDir = new THREE.Vector3(0, Math.sin(pitch), Math.cos(pitch)).normalize();
-  const right = new THREE.Vector3(1, 0, 0);
+  const p = pitch !== null ? pitch : (portraitTouch ? 1.06 : 0.96);
+  const cp = Math.cos(p), sp = Math.sin(p);
+  const backDir = new THREE.Vector3(Math.sin(yaw) * cp, sp, Math.cos(yaw) * cp).normalize();
+  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
   const up = new THREE.Vector3().crossVectors(backDir, right).normalize();
 
   const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
@@ -1972,10 +2013,15 @@ function computeOverviewCamera(outPos, outTarget) {
     const rz = rel.dot(backDir);
     dist = Math.max(dist, rz + Math.max((rx * padX) / tanH, (ry * padY) / tanV));
   }
-  outPos.copy(outTarget).addScaledVector(backDir, dist);
+  outPos.copy(outTarget).addScaledVector(backDir, dist * zoom);
 }
 
 function updateCamera(dt) {
+  const angleLerpK = 1 - Math.exp(-dt * 11);
+  camYaw += (orbitYaw - camYaw) * angleLerpK;
+  camPitch += ((orbitPitch !== null ? orbitPitch : defaultPitch()) - camPitch) * angleLerpK;
+  camZoom += (orbitZoom - camZoom) * angleLerpK;
+
   if (mode === 'title') {
     const a = clock * 0.22;
     const rad = camera.aspect < 0.85 ? 21 : 16.5;
@@ -1983,14 +2029,20 @@ function updateCamera(dt) {
     desiredCamPos.set(Math.sin(a) * rad * 0.72, 10.5 + Math.sin(a * 1.4) * 1.2, Math.cos(a) * rad * 0.55 + 7.5);
   } else if (camMode === 'follow' && player) {
     const px = gx(player.x), pz = gz(player.y);
-    desiredTarget.set(px * 0.82, 0.2, pz * 0.82 + (isTouchDevice ? 0.6 : 0));
-    const dist = camera.aspect < 0.85 ? 11.5 : 9.4;
-    desiredCamPos.set(desiredTarget.x, dist * 0.86, desiredTarget.z + dist * 0.72);
+    const shift = isTouchDevice ? 0.6 : 0;
+    desiredTarget.set(px * 0.82 + Math.sin(camYaw) * shift, 0.2, pz * 0.82 + Math.cos(camYaw) * shift);
+    const dist = (camera.aspect < 0.85 ? 11.5 : 9.4) * camZoom;
+    const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+    desiredCamPos.set(
+      desiredTarget.x + Math.sin(camYaw) * cp * dist,
+      desiredTarget.y + sp * dist,
+      desiredTarget.z + Math.cos(camYaw) * cp * dist
+    );
   } else {
-    computeOverviewCamera(desiredCamPos, desiredTarget);
+    computeOverviewCamera(desiredCamPos, desiredTarget, camYaw, camPitch, camZoom);
   }
 
-  const lerpK = 1 - Math.exp(-dt * 7.5);
+  const lerpK = 1 - Math.exp(-dt * 8.5);
   camera.position.lerp(desiredCamPos, lerpK);
   camTarget.lerp(desiredTarget, lerpK);
 
@@ -2020,8 +2072,8 @@ function setMode(m) {
     $('oTitle').textContent = 'ТБИЛИССКИЙ ПЁС 3D';
     $('oText').textContent = 'Гуляй по дворикам старого Тбилиси, оставляй кучки, разноси ящики с виноградом и квеври, прогоняй котов, голубей и дворников. Когда улица чиста — найди миску с косточкой!';
     $('oHint').innerHTML = isTouchDevice
-      ? 'Левый джойстик — бег · 💩 — кучка · ★ — мега-кучка.<br>Каждые 4 кота вызывают летающего босса (+3 мега-кучки).'
-      : 'WASD / стрелки — бег · Пробел — кучка · E / Shift — мега-кучка · C — камера · P — пауза.<br>Каждые 4 кота вызывают летающего босса (+3 мега-кучки).';
+      ? 'Левый джойстик — бег · 💩 — кучка · ★ — мега-кучка · Свайп по полю — 3D-ракурс.<br>Каждые 4 кота вызывают летающего босса (+3 мега-кучки).'
+      : 'WASD / стрелки — бег · Пробел — кучка · E / Shift — мега-кучка · C — камера · P — пауза.<br>Мышь + колёсико — вращение и наклон 3D-камеры · Двойной клик / R — сброс вида.<br>Каждые 4 кота вызывают летающего босса (+3 мега-кучки).';
     $('oBtn').textContent = level > 1 ? 'ПРОДОЛЖИТЬ' : 'ИГРАТЬ';
   } else if (m === 'over') {
     $('oTitle').textContent = 'ПОЙМАЛИ!';
@@ -2059,7 +2111,7 @@ function updateHud() {
   }
 }
 
-// ---------- Controls (Keyboard + HUD + Multi-touch Joystick) ----------
+// ---------- Controls (Keyboard + Mouse 3D Orbit + HUD + Multi-touch Joystick) ----------
 function pressDir(k) {
   if (!dirStack.includes(k)) dirStack.push(k);
 }
@@ -2070,6 +2122,8 @@ function releaseDir(k) {
 
 function toggleCamera() {
   camMode = camMode === 'overview' ? 'follow' : 'overview';
+  orbitPitch = null;
+  updateResetBtn();
   $('btnCam').innerHTML = camMode === 'overview' ? '🎥 <span class="txt">Обзор</span>' : '🎥 <span class="txt">За псом</span>';
   $('btnCam').classList.toggle('active', camMode === 'follow');
   toast(camMode === 'overview' ? 'Камера: Общий обзор' : 'Камера: За псом');
@@ -2099,12 +2153,76 @@ $('oBtn').addEventListener('click', () => {
   window.focus();
 });
 $('btnCam').addEventListener('click', () => { unlockAudio(); toggleCamera(); });
+$('btnResetCam').addEventListener('click', () => { unlockAudio(); resetCameraView(); });
 $('btnSnd').addEventListener('click', toggleSound);
 $('btnQual').addEventListener('click', toggleQuality);
 $('btnPause').addEventListener('click', () => {
   unlockAudio();
   if (mode === 'play') setMode('pause');
   else if (mode === 'pause') setMode('play');
+});
+
+// Mouse drag + wheel zoom + canvas touch drag/pinch for 3D perspective
+const camPointers = new Map();
+let prevPinchDist = 0;
+
+function pinchDist() {
+  const pts = [...camPointers.values()];
+  return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+}
+
+canvas.addEventListener('pointerdown', e => {
+  if (mode === 'title') return;
+  unlockAudio();
+  camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  canvas.classList.add('dragging');
+  if (camPointers.size === 2) prevPinchDist = pinchDist();
+});
+
+canvas.addEventListener('pointermove', e => {
+  if (!camPointers.has(e.pointerId)) return;
+  const prev = camPointers.get(e.pointerId);
+  const dx = e.clientX - prev.x;
+  const dy = e.clientY - prev.y;
+  prev.x = e.clientX;
+  prev.y = e.clientY;
+
+  if (camPointers.size === 1) {
+    orbitYaw -= dx * 0.0075;
+    const baseP = orbitPitch !== null ? orbitPitch : defaultPitch();
+    orbitPitch = THREE.MathUtils.clamp(baseP + dy * 0.006, PITCH_MIN, PITCH_MAX);
+    updateResetBtn();
+  } else if (camPointers.size === 2) {
+    const d = pinchDist();
+    if (prevPinchDist > 0 && d > 0) {
+      orbitZoom = THREE.MathUtils.clamp(orbitZoom * (prevPinchDist / d), ZOOM_MIN, ZOOM_MAX);
+      updateResetBtn();
+    }
+    prevPinchDist = d;
+  }
+});
+
+function endCamPointer(e) {
+  if (!camPointers.has(e.pointerId)) return;
+  camPointers.delete(e.pointerId);
+  if (camPointers.size < 2) prevPinchDist = 0;
+  if (camPointers.size === 0) canvas.classList.remove('dragging');
+}
+canvas.addEventListener('pointerup', endCamPointer);
+canvas.addEventListener('pointercancel', endCamPointer);
+
+canvas.addEventListener('wheel', e => {
+  if (mode === 'title') return;
+  e.preventDefault();
+  orbitZoom = THREE.MathUtils.clamp(orbitZoom * Math.exp(e.deltaY * 0.0011), ZOOM_MIN, ZOOM_MAX);
+  updateResetBtn();
+}, { passive: false });
+
+canvas.addEventListener('dblclick', e => {
+  if (mode === 'title') return;
+  e.preventDefault();
+  resetCameraView();
 });
 
 addEventListener('keydown', e => {
@@ -2120,6 +2238,7 @@ addEventListener('keydown', e => {
     if (mode === 'play' && !e.repeat) keys.mega = true;
   }
   else if (e.code === 'KeyC' && !e.repeat) toggleCamera();
+  else if (e.code === 'KeyR' && !e.repeat && mode !== 'title') resetCameraView();
   else if (e.code === 'KeyV' && !e.repeat) toggleSound();
   else if (e.code === 'KeyP' || e.code === 'Escape') {
     if (mode === 'play') setMode('pause');
@@ -2128,7 +2247,7 @@ addEventListener('keydown', e => {
   else if (e.code === 'Enter' && mode !== 'play' && mode !== 'clear') $('oBtn').click();
 });
 addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) releaseDir(k); });
-addEventListener('blur', () => { dirStack.length = 0; if (mode === 'play') setMode('pause'); });
+addEventListener('blur', () => { dirStack.length = 0; camPointers.clear(); canvas.classList.remove('dragging'); if (mode === 'play') setMode('pause'); });
 addEventListener('contextmenu', e => e.preventDefault());
 
 // Auto-enable touch controls if user touches screen on hybrid devices
